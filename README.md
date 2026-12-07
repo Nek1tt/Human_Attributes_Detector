@@ -2,7 +2,7 @@
 
 Никита Абрамов
 
-Human Attributes Detector — сервис обработки видео. Он находит людей, отслеживает их между кадрами и определяет девять внешних атрибутов: пол, возрастную группу, головной убор, цвет и тип верхней и нижней одежды, наличие рюкзака и сумки. На выходе — MP4 с рамками и подписями и JSONL с результатами по кадрам.
+Human Attributes Detector - сервис обработки видео. Он находит людей, отслеживает их между кадрами и определяет девять внешних атрибутов: пол, возрастную группу, головной убор, цвет и тип верхней и нижней одежды, наличие рюкзака и сумки. На выходе - MP4 с рамками и подписями и JSONL с результатами по кадрам.
 
 ## Архитектура
 
@@ -11,7 +11,9 @@ Human Attributes Detector — сервис обработки видео. Он �
 3. **Классификатор** определяет атрибуты по изображению человека и сохраняет их для следующих кадров того же трека. На CPU работают девять сетей ResNet50, по одной на атрибут. На NVIDIA GPU доступны ResNet50 и основная модель MiniCPM + Transformer. MiniCPM извлекает 64 визуальных токена по 3584 признака, а Transformer с девятью выходными классификаторами предсказывает атрибуты.
 4. **OpenCV** сохраняет видео с разметкой. В JSONL для каждого обработанного кадра записываются время, ID треков, координаты рамок, уверенность детектора и атрибуты с возможным значением «не определен».
 
-На тестовой выборке PETA ResNet50 получил accuracy **0.7640** и macro F1 **0.5668**, MiniCPM + Transformer — **0.7894** и **0.6093**. [Данные и условия обучения](docs/original-training.md) · [Результаты по атрибутам](docs/original-results.md) · [Происхождение и лицензия YOLO](docs/detector.json).
+На тестовой выборке PETA ResNet50 получил accuracy **0.7640** и macro F1 **0.5668**, MiniCPM + Transformer — **0.7894** и **0.6093**. 
+- [Данные и условия обучения](docs/original-training.md) 
+- [Результаты по атрибутам](docs/original-results.md)
 
 ## Замеры времени обработки
 
@@ -44,7 +46,8 @@ git submodule update --init --recursive
 
 ### Откуда скачиваются веса
 
-Готовые веса опубликованы на Hugging Face. Скрипт `scripts/download_release_weights.py` скачивает в `models/` детектор `yolo.onnx`, оба классификатора и визуальный энкодер MiniCPM (около 2,16 ГБ). Он проверяет размер и SHA-256 по манифесту и использует уже проверенные файлы при повторном запуске. [Файлы на Hugging Face](https://huggingface.co/Nek1tt/human-attributes-detector-weights/tree/main) · [Манифест](docs/hf-weights.json).
+Готовые веса опубликованы на Hugging Face. Скрипт `scripts/download_release_weights.py` скачивает в `models/` детектор `yolo.onnx`, оба классификатора и визуальный энкодер MiniCPM (около 2,16 ГБ). Он проверяет размер и SHA-256 по манифесту и использует уже проверенные файлы при повторном запуске. 
+[Файлы на Hugging Face](https://huggingface.co/Nek1tt/human-attributes-detector-weights/tree/main)
 
 ### Windows
 
@@ -122,13 +125,11 @@ export HAD_SYNCHRONOUS_ATTRIBUTES=true
 python -m uvicorn silhouette_detector.app:create_app --factory --host 127.0.0.1 --port 8000
 ```
 
-Для подписей нужен шрифт с кириллицей. Сервис ищет `DejaVuSans.ttf` в системных каталогах. Если он установлен в другом месте, задайте путь к TTF-файлу через `HAD_FONT_PATH`.
-
 4. Оставьте терминал открытым и перейдите к [проверке сервиса](#проверка-сервиса).
 
 ### Docker
 
-Команды выполняются из корня проекта в PowerShell или Bash. Для CPU нужен Docker с Linux-контейнерами. Для GPU на Windows включите WSL 2 в Docker Desktop, а на Linux настройте NVIDIA Container Toolkit. [Docker Desktop и GPU](https://docs.docker.com/desktop/features/gpu/) · [NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html).
+Команды выполняются из корня проекта в PowerShell или Bash.
 
 1. Соберите образ для выбранного режима.
 2. Запустите загрузчик. Веса сохранятся в Docker-томе `had-models` и будут доступны обоим образам.
@@ -167,15 +168,9 @@ docker stop had-api
 5. Откройте `<job_id>.jsonl` рядом с MP4. При нативном запуске файлы лежат в `var/outputs/`, при запуске Docker скопируйте их в `outputs/` по инструкции выше. Каждая строка описывает кадр, а в `people` находятся рамки, ID треков и девять атрибутов.
 6. Нативный сервер останавливается по **Ctrl+C**. Для Docker используйте `docker stop had-api` после копирования результатов.
 
-Если в журнале есть ошибка `CUDAExecutionProvider`, проверьте драйвер, доступность библиотек CUDA 12.8 и cuDNN 9, а при нативном запуске — установку `requirements/api-gpu.txt` в активном окружении.
-
 ## Разработка, обучение и экспорт
 
 Для запуска API используются `requirements/api-cpu.txt` и `requirements/api-gpu.txt`. Для обучения и проверок создайте отдельное окружение, активируйте его и установите `requirements/dev-cpu.txt` для CPU или `requirements/dev-gpu.txt` для NVIDIA. Эти профили добавляют зависимости для обучения, экспорта и проверок. CPU-профиль разработки используется в CI.
-
-- `uv.lock` фиксирует версии зависимостей. Команда `python scripts/export_requirements.py --check` сверяет с ним все четыре профиля.
-- `.pre-commit-config.yaml` задаёт проверки форматирования и качества кода, которые запускаются в CI и доступны локально через `pre-commit run --all-files`.
-- `.flake8` задаёт настройки Flake8, одного из линтеров в этих проверках.
 
 ### Обучение
 
@@ -298,43 +293,3 @@ had evaluate model=original_transformer inference.device=cuda inference.output=v
 ```
 
 Отчёт содержит accuracy, precision, recall, F1, support и confusion matrix каждого класса.
-
-### Самостоятельные проверки
-
-```bash
-pre-commit run -a
-python -m unittest discover -s tests -v
-python scripts/check_project.py
-```
-
-Для общего скрипта нужен запущенный MLflow. CPU-окружение выполняет короткое
-обучение исходных ResNet50, infer, ONNX и проверку MLflow-пакета.
-
-Видеопайплайн:
-
-```bash
-python scripts/check_peta_video.py --video person.mp4 --yolo models/yolo.onnx --checkpoint models/original_transformer_peta.pt --device cuda
-```
-
-Для сравнения моделей на одном видео запустите из PowerShell в GPU-окружении:
-
-```powershell
-New-Item -ItemType Directory -Force var/benchmark | Out-Null
-curl.exe -fL https://raw.githubusercontent.com/opencv/opencv/4.10.0/samples/data/vtest.avi -o var/benchmark/vtest.avi
-foreach ($model in 'resnet', 'transformer') {
-    python scripts/check_peta_video.py --video var/benchmark/vtest.avi --yolo models/yolo.onnx --checkpoint "models/original_${model}_peta.pt" --device cuda --output "var/benchmark/$model"
-    if ($LASTEXITCODE -ne 0) { throw "Video check failed for $model" }
-}
-```
-
-В каждом каталоге результата появится `benchmark.json`.
-
-## Проверенные версии
-
-| Проверка                                           | Среда                                                                                                                                           |
-| -------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
-| Прогон обеих моделей и замеры                      | Windows 11 (сборка 26200), NVIDIA GeForce RTX 4060 Ti 16 ГБ, Python 3.12.10, PyTorch 2.8.0+cu128, CUDA 12.8, ONNX Runtime 1.26.0, OpenCV 4.14.0 |
-| Сборка CPU-контейнера, запуск API и проверка ключа | Docker Engine 27.5.1, Debian Bookworm, Python 3.11.9, PyTorch 2.8.0+cpu, ONNX Runtime 1.32.0, OpenCV 4.14.0                                     |
-| Конфигурация проверок CI                           | Ubuntu 24.04, Python 3.11.9, `requirements/dev-cpu.txt`                                                                                         |
-
-Контейнеры собираются на базе Python 3.11.9 / Debian Bookworm для CPU и CUDA 12.8.1 / Ubuntu 24.04 для GPU. [Среда замера](docs/benchmarks/rtx4060ti/environment.json).
