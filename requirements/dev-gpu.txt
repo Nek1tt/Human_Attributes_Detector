@@ -177,7 +177,7 @@ flatbuffers==25.12.19
     # via onnxruntime-gpu
 flatten-dict==0.6.0
     # via dvc
-flufl-lock==9.2.0
+flufl-lock==10.0.0
     # via dvc
 fonttools==4.68.0
     # via matplotlib
