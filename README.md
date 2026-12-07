@@ -1,6 +1,136 @@
-# Human Attributes Detector: распознавание внешних атрибутов людей на видео
+# Human Attributes Detector
 
 Никита Абрамов
+
+Сервис FastAPI принимает видео, находит людей, отслеживает их между кадрами и определяет девять внешних атрибутов. После обработки можно скачать MP4 с рамками и подписями. Покадровые данные сохраняются в JSONL.
+
+## Быстрый запуск и проверка на CPU или GPU
+
+Понадобятся Git, Python 3.12 и интернет для установки зависимостей и загрузки готовых весов (около 2,16 ГБ). Выберите один режим и выполняйте команды в одном окне PowerShell.
+
+- **GPU** запускает основную модель MiniCPM + Transformer. Нужна видеокарта NVIDIA с поддержкой BF16 и драйвер, совместимый с CUDA 12.8. На GPU также можно запустить ResNet50.
+- **CPU** запускает ResNet50 и подходит для компьютера без поддерживаемой видеокарты.
+
+На Linux выполните шаг 1, затем используйте команды для выбранного режима и перейдите к проверке API. [Команды для Linux](#установка-и-запуск-в-linux).
+
+### 1. Клонируйте ветку и войдите в папку проекта
+
+```powershell
+git clone --branch detector-remaster --recurse-submodules https://github.com/Nek1tt/Human_Attributes_Detector.git
+cd Human_Attributes_Detector
+```
+
+Если репозиторий уже клонирован, из его папки выполните:
+
+```powershell
+git switch detector-remaster
+git submodule update --init --recursive
+```
+
+Продолжайте из корня репозитория, где лежат `README.md` и `pyproject.toml`. В папке `SFSORT` должны появиться `SFSORT.py` и тестовое видео `Sample.mp4`.
+
+### 2. Установите зависимости для выбранного режима
+
+Выполните `python --version`. Команда должна показать `Python 3.12.x`. Если `python` не найден или показывает другую версию, убедитесь, что Python 3.12 доступен в `PATH`, затем откройте новый PowerShell.
+
+**GPU (NVIDIA, CUDA 12.8)**
+
+```powershell
+nvidia-smi
+python -m venv .venv-gpu-api
+$hadPython = ".\.venv-gpu-api\Scripts\python.exe"
+& $hadPython -m pip install -r requirements/api-gpu.txt
+& $hadPython -c "import torch; print('CUDA:', torch.cuda.is_available(), 'BF16:', torch.cuda.is_bf16_supported())"
+```
+
+`nvidia-smi` должен показать видеокарту, а последняя команда — `CUDA: True BF16: True`.
+
+**CPU (ResNet50)**
+
+```powershell
+python -m venv .venv
+$hadPython = ".\.venv\Scripts\python.exe"
+& $hadPython -m pip install -r requirements/api-cpu.txt
+```
+
+### 3. Скачайте готовые веса
+
+```powershell
+& $hadPython scripts/download_release_weights.py
+```
+
+Дождитесь окончания загрузки. Скрипт скачивает детектор и веса для обоих режимов в `models/` и проверяет контрольные суммы. При повторном запуске он использует уже проверенные файлы. [Готовые модели](#готовые-модели).
+
+### 4. Запустите API
+
+Для **GPU с MiniCPM + Transformer** выполните:
+
+```powershell
+$env:HAD_DEVICE = "cuda"
+$env:HAD_ATTRIBUTE_CHECKPOINT = "models/original_transformer_peta.pt"
+```
+
+Для **CPU с ResNet50** выполните:
+
+```powershell
+$env:HAD_DEVICE = "cpu"
+$env:HAD_ATTRIBUTE_CHECKPOINT = "models/original_resnet_peta.pt"
+```
+
+Для ResNet50 на GPU используйте GPU-окружение, `HAD_DEVICE=cuda` и `HAD_ATTRIBUTE_CHECKPOINT=models/original_resnet_peta.pt`.
+
+В том же PowerShell запустите сервер:
+
+```powershell
+$env:HAD_SYNCHRONOUS_ATTRIBUTES = "true"
+& $hadPython -m uvicorn silhouette_detector.app:create_app --factory --host 127.0.0.1 --port 8000
+```
+
+Оставьте терминал открытым. Когда в журнале появится `Application startup complete`, откройте страницу проверки. В ответе должно быть `"status": "ok"`, а в `runtime.device` — выбранное устройство (`cuda` или `cpu`). Значение `runtime.initialized` станет `true` после загрузки моделей при первой обработке видео. [Проверка API](http://127.0.0.1:8000/health).
+
+### 5. Отправьте тестовое видео через Swagger
+
+1. Откройте [Swagger UI](http://127.0.0.1:8000/docs).
+2. Разверните `POST /api/v1/jobs` и нажмите **Try it out**.
+3. В поле `file` выберите `SFSORT/Sample.mp4` из папки проекта и нажмите **Execute**.
+4. В ответе с кодом `202` скопируйте значение `job_id`.
+5. Разверните `GET /api/v1/jobs/{job_id}`, нажмите **Try it out**, вставьте `job_id` и нажмите **Execute**. Повторяйте запрос до `state: completed` и `progress: 1.0`. Первая задача включает загрузку моделей. Если появится `state: failed`, проверьте поле `error` и журнал сервера.
+
+### 6. Проверьте результат
+
+1. В `GET /api/v1/jobs/{job_id}/result` нажмите **Try it out**, вставьте тот же `job_id` и нажмите **Execute**. При коде `200` скачайте файл по ссылке **Download file** и откройте его в видеоплеере. На видео будут рамки вокруг людей, ID треков и подписи с определёнными атрибутами.
+2. В корне проекта откройте `var/outputs/<job_id>.jsonl`, подставив скопированный ID. Каждая строка описывает обработанный кадр. В `people` находятся `track_id`, координаты рамки (`box`), уверенность детектора (`confidence`) и девять атрибутов (`attributes`). Там же хранится MP4 с тем же ID.
+3. Чтобы остановить сервис, нажмите **Ctrl+C** в терминале с Uvicorn.
+
+При ошибке загрузки модели проверьте, что шаг 3 завершился успешно. Если в журнале GPU-запуска есть ошибка `CUDAExecutionProvider`, проверьте драйвер, доступность библиотек CUDA 12.8 и cuDNN 9, а также установку `requirements/api-gpu.txt` в выбранное окружение. Если порт 8000 занят, укажите `--port 8001` при запуске и откройте `/health` и `/docs` на порту 8001.
+
+### Установка и запуск в Linux
+
+После клонирования выполните из корня проекта команды для одного режима.
+
+**GPU (MiniCPM + Transformer)**
+
+```bash
+nvidia-smi
+python3.12 -m venv .venv-gpu-api
+.venv-gpu-api/bin/python -m pip install -r requirements/api-gpu.txt
+.venv-gpu-api/bin/python -c "import torch; print('CUDA:', torch.cuda.is_available(), 'BF16:', torch.cuda.is_bf16_supported())"
+.venv-gpu-api/bin/python scripts/download_release_weights.py
+HAD_DEVICE=cuda HAD_ATTRIBUTE_CHECKPOINT=models/original_transformer_peta.pt HAD_SYNCHRONOUS_ATTRIBUTES=true \
+  .venv-gpu-api/bin/python -m uvicorn silhouette_detector.app:create_app --factory --host 127.0.0.1 --port 8000
+```
+
+**CPU (ResNet50)**
+
+```bash
+python3.12 -m venv .venv
+.venv/bin/python -m pip install -r requirements/api-cpu.txt
+.venv/bin/python scripts/download_release_weights.py
+HAD_DEVICE=cpu HAD_ATTRIBUTE_CHECKPOINT=models/original_resnet_peta.pt HAD_SYNCHRONOUS_ATTRIBUTES=true \
+  .venv/bin/python -m uvicorn silhouette_detector.app:create_app --factory --host 127.0.0.1 --port 8000
+```
+
+Затем проверьте `/health` и обработайте видео через Swagger по шагам 5 и 6. Для подписей на видео нужен шрифт с кириллицей. Сервис ищет `DejaVuSans.ttf` в системных каталогах, а путь к другому TTF-файлу можно задать переменной `HAD_FONT_PATH`.
 
 ## Постановка задачи
 
@@ -46,23 +176,22 @@ FastAPI принимает видео и возвращает идентифик
 
 На тестовой части PETA ResNet50 получил accuracy **0.7640** и macro F1 **0.5668**, MiniCPM + Transformer — **0.7894** и **0.6093**. Для сдачи доступны [описание проекта в PDF](docs/proposal.pdf), [условия экспериментов](docs/original-training.md) и [результаты по атрибутам](docs/original-results.md).
 
-## Setup
+## Окружение для разработки и обучения
 
-Нужны Git и Python 3.11 или 3.12. Все команды выполняются из корня репозитория
-в активированном виртуальном окружении. Для NVIDIA GPU используется CUDA 12.8.
+После клонирования по шагу 1 выполните команды из корня репозитория.
+Поддерживаются Python 3.11 и 3.12. Для NVIDIA GPU используется CUDA 12.8.
+Для полного GPU-профиля создайте отдельное окружение:
 
 ```powershell
-git clone --branch detector-remaster --recurse-submodules https://github.com/Nek1tt/Human_Attributes_Detector.git
-cd Human_Attributes_Detector
-python -m venv .venv
-.\.venv\Scripts\Activate.ps1
+python -m venv .venv-gpu
+.\.venv-gpu\Scripts\Activate.ps1
 python -m pip install --upgrade pip
 python -m pip install -r requirements.txt
 pre-commit install
 pre-commit run -a
 ```
 
-В Linux окружение активируется командой `source .venv/bin/activate` вместо
+В Linux окружение активируется командой `source .venv-gpu/bin/activate` вместо
 PowerShell-команды активации. Установка через `pip` одинакова.
 
 Для CPU-инференса и проверок ResNet установите в новом окружении CPU-профиль:
@@ -224,19 +353,10 @@ had evaluate model=original_transformer inference.device=cuda inference.output=v
 
 Отчёт содержит accuracy, precision, recall, F1, support и confusion matrix каждого класса.
 
-### Видео
+### Видео через API из терминала
 
-```powershell
-$env:HAD_ATTRIBUTE_BACKEND = "peta"
-$env:HAD_ATTRIBUTE_CHECKPOINT = "models/original_transformer_peta.pt"
-$env:HAD_DETECTOR_MODEL = "models/yolo.onnx"
-$env:HAD_DEVICE = "cuda"
-had-api
-```
-
-Для видео используется загруженный из репозитория моделей `models/yolo.onnx`.
+Запустите сервер по шагам 1–4. Для видео используется `models/yolo.onnx`.
 `HAD_DETECTOR_MODEL` позволяет указать другой совместимый ONNX-детектор.
-Для ResNet укажите `models/original_resnet_peta.pt`, устройство CPU или CUDA.
 API возвращает девять атрибутов на русском. Для локального запуска без ключа запросы выглядят так. Если задан `HAD_API_KEY`, добавьте к каждому запросу заголовок `X-API-Key`.
 
 ```bash
