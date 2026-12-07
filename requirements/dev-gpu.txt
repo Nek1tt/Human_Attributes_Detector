@@ -210,7 +210,7 @@ gitpython==3.2.1
     # via
     #   mlflow-skinny
     #   scmrepo
-google-auth==2.62.2
+google-auth==2.63.3
     # via databricks-sdk
 grandalf==0.8
     # via dvc
