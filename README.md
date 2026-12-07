@@ -6,53 +6,61 @@ Human Attributes Detector - сервис обработки видео. Он н�
 
 ## Архитектура
 
-1. **FastAPI** принимает видео и ставит задачу в очередь. По `job_id` можно узнать статус и скачать результат.
-2. **YOLO в ONNX Runtime** находит людей. **SFSORT** сопоставляет обнаружения между кадрами и присваивает каждому треку `track_id`.
-3. **Классификатор** определяет атрибуты по изображению человека и сохраняет их для следующих кадров того же трека. На CPU работают девять сетей ResNet50, по одной на атрибут. На NVIDIA GPU доступны ResNet50 и основная модель MiniCPM + Transformer. MiniCPM извлекает 64 визуальных токена по 3584 признака, а Transformer с девятью выходными классификаторами предсказывает атрибуты.
-4. **OpenCV** сохраняет видео с разметкой. В JSONL для каждого обработанного кадра записываются время, ID треков, координаты рамок, уверенность детектора и атрибуты с возможным значением «не определен».
+1. **FastAPI** принимает видео и ставит задачу в очередь. Статус и результат доступны по `job_id`.
+2. **YOLO в ONNX Runtime** находит людей, **SFSORT** связывает обнаружения между кадрами и присваивает `track_id`.
+3. **Классификатор** определяет атрибуты по кропу и сохраняет их для следующих кадров трека. На CPU работают девять ResNet50, по одной на атрибут. На NVIDIA GPU доступны ResNet50 и MiniCPM + Transformer. MiniCPM извлекает 64 токена по 3584 признака, Transformer использует девять классификационных голов.
+4. **OpenCV** сохраняет MP4 с разметкой. JSONL содержит время кадра, ID треков, рамки, уверенность детектора и атрибуты.
 
-На тестовой выборке PETA ResNet50 получил accuracy **0.7640** и macro F1 **0.5668**, MiniCPM + Transformer — **0.7894** и **0.6093**. 
-- [Данные и условия обучения](docs/original-training.md) 
-- [Результаты по атрибутам](docs/original-results.md)
+На тесте PETA ResNet50 получил accuracy **0.7640** и macro F1 **0.5668**, MiniCPM + Transformer — **0.7894** и **0.6093**.
+
+- [Условия обучения](docs/original-training.md)
+- [Результаты по атрибутам](docs/original-results.md).
 
 ## Замеры времени обработки
 
-Замер от 20 ноября 2026 года на NVIDIA GeForce RTX 4060 Ti 16 ГБ. Обе модели обработали один и тот же ролик `vtest.avi`, 768×576, 795 кадров при 10 FPS. При целевых 5 FPS обработаны 398 кадров, в обоих результатах 2355 записей о людях.
+Замер на NVIDIA GeForce RTX 4060 Ti 16 ГБ и AMD Ryzen 5 5600. Один ролик `vtest.avi` (768×576, 795 кадров при 10 FPS). При целевых 5 FPS обработано 398 кадров и получено по 2355 записей о людях.
 
 | Классификатор         | Время обработки, с | Пик памяти тензоров PyTorch, МиБ |
 | --------------------- | -----------------: | -------------------------------: |
 | ResNet50              |             149.29 |                          1394.41 |
 | MiniCPM + Transformer |             145.91 |                          1422.03 |
 
-Один прогон каждой модели без прогрева. Замер включает чтение видео, детекцию на CPU, трекинг, классификацию на GPU и запись MP4 и JSONL. Модели загружались до замера времени. Память измерялась через `torch.cuda.max_memory_allocated` и включает веса классификатора и тензоры PyTorch. [Исходные JSON и конфигурация замера](docs/benchmarks/rtx4060ti).
+- [Исходные JSON и конфигурация замера](docs/benchmarks/rtx4060ti).
 
-## Установка и запуск
-
-Сначала клонируйте ветку с подмодулем и войдите в корень проекта:
+## Setup
 
 ```bash
 git clone --branch detector-remaster --recurse-submodules https://github.com/Nek1tt/Human_Attributes_Detector.git
 cd Human_Attributes_Detector
 ```
 
-Если клон уже есть, перейдите на ветку и получите подмодуль:
+Для существующего клона обновите подмодуль из корня репозитория.
 
 ```bash
 git switch detector-remaster
 git submodule update --init --recursive
 ```
 
-Выберите [Windows](#windows), [Linux](#linux) или [Docker](#docker). Для нативного запуска нужен Python 3.12. CPU использует ResNet50. Для MiniCPM + Transformer нужна видеокарта NVIDIA с поддержкой BF16 и драйвер, совместимый с CUDA 12.8.
+Для нативного запуска нужен Python 3.12. Для MiniCPM + Transformer нужна видеокарта NVIDIA с поддержкой BF16 и драйвером для CUDA 12.8. Видео-API можно запустить на [Windows](#windows), [Linux](#linux) или в [Docker](#docker).
+
+### Окружение разработки
+
+В PowerShell из корня проекта создайте окружение и установите CPU-профиль разработки.
+
+```powershell
+python -m venv .venv-dev
+.\.venv-dev\Scripts\python.exe -m pip install -r requirements/dev-cpu.txt
+```
+
+В Bash выполните `python3.12 -m venv .venv-dev` и `.venv-dev/bin/python -m pip install -r requirements/dev-cpu.txt`. Для NVIDIA используйте `requirements/dev-gpu.txt` в отдельном окружении. Для команд `had` и `mlflow` активируйте выбранное окружение.
 
 ### Откуда скачиваются веса
 
-Готовые веса опубликованы на Hugging Face. Скрипт `scripts/download_release_weights.py` скачивает в `models/` детектор `yolo.onnx`, оба классификатора и визуальный энкодер MiniCPM (около 2,16 ГБ). Он проверяет размер и SHA-256 по манифесту и использует уже проверенные файлы при повторном запуске. 
-[Файлы на Hugging Face](https://huggingface.co/Nek1tt/human-attributes-detector-weights/tree/main)
+`python scripts/download_release_weights.py` скачивает детектор, оба классификатора и визуальный энкодер MiniCPM в `models/` (около 2,16 ГБ). Скрипт проверяет размер и SHA-256 и переиспользует проверенные файлы. [Веса на Hugging Face](https://huggingface.co/Nek1tt/human-attributes-detector-weights/tree/main).
 
 ### Windows
 
-1. Откройте PowerShell в корне проекта. Команда `python --version` должна показать `Python 3.12.x`.
-2. Выберите **один** блок и выполните команды в этом же окне.
+Выберите CPU или GPU и выполните команды в PowerShell.
 
 **CPU (ResNet50)**
 
@@ -76,9 +84,7 @@ $env:HAD_DEVICE = "cuda"
 $env:HAD_ATTRIBUTE_CHECKPOINT = "models/original_transformer_peta.pt"
 ```
 
-Для GPU команда проверки должна вывести `CUDA: True BF16: True`. Чтобы использовать на GPU ResNet50, в том же окружении укажите `models/original_resnet_peta.pt` в `HAD_ATTRIBUTE_CHECKPOINT`.
-
-3. В активированном окружении скачайте веса и запустите API.
+Запустите API в том же окне.
 
 ```powershell
 python scripts/download_release_weights.py
@@ -86,12 +92,7 @@ $env:HAD_SYNCHRONOUS_ATTRIBUTES = "true"
 python -m uvicorn silhouette_detector.app:create_app --factory --host 127.0.0.1 --port 8000
 ```
 
-4. Оставьте терминал открытым и перейдите к [проверке сервиса](#проверка-сервиса).
-
 ### Linux
-
-1. Откройте Bash в корне проекта. Нужен Python 3.12 с модулем `venv`.
-2. Выберите **один** блок и выполните команды.
 
 **CPU (ResNet50)**
 
@@ -115,9 +116,7 @@ export HAD_DEVICE=cuda
 export HAD_ATTRIBUTE_CHECKPOINT=models/original_transformer_peta.pt
 ```
 
-Для GPU ожидается `CUDA: True BF16: True`. Чтобы запустить ResNet50 на GPU, укажите `models/original_resnet_peta.pt` в `HAD_ATTRIBUTE_CHECKPOINT`.
-
-3. В активированном окружении скачайте веса и запустите API.
+Запустите API в том же окне.
 
 ```bash
 python scripts/download_release_weights.py
@@ -125,15 +124,11 @@ export HAD_SYNCHRONOUS_ATTRIBUTES=true
 python -m uvicorn silhouette_detector.app:create_app --factory --host 127.0.0.1 --port 8000
 ```
 
-4. Оставьте терминал открытым и перейдите к [проверке сервиса](#проверка-сервиса).
+Для MiniCPM проверка должна вывести `CUDA: True BF16: True`. Для ResNet50 на GPU укажите `models/original_resnet_peta.pt` в `HAD_ATTRIBUTE_CHECKPOINT`. После запуска откройте [проверку сервиса](#проверка-сервиса).
 
 ### Docker
 
-Команды выполняются из корня проекта в PowerShell или Bash.
-
-1. Соберите образ для выбранного режима.
-2. Запустите загрузчик. Веса сохранятся в Docker-томе `had-models` и будут доступны обоим образам.
-3. Запустите контейнер с API. Команды ниже используют демонстрационный ключ и публикуют порт на `127.0.0.1`. Для своего запуска можно заменить ключ в `HAD_API_KEY` на значение длиной не менее 24 символов.
+Выберите один образ. Веса сохраняются в томе `had-models`. В Swagger для запросов к `/api/v1/jobs` передайте `X-API-Key` со значением из команды запуска. Свой ключ в `HAD_API_KEY` должен содержать минимум 24 символа.
 
 **CPU (ResNet50)**
 
@@ -151,145 +146,155 @@ docker run --rm --mount type=volume,source=had-models,target=/app/models had-gpu
 docker run -d --rm --name had-api --gpus all -p 127.0.0.1:8000:8000 --mount type=volume,source=had-models,target=/app/models,readonly -e HAD_API_KEY=local-demo-key-for-had-service -e HAD_SYNCHRONOUS_ATTRIBUTES=true -e HAD_ATTRIBUTE_CHECKPOINT=models/original_transformer_peta.pt had-gpu
 ```
 
-4. Перейдите к [проверке сервиса](#проверка-сервиса). Для каждого запроса к `/api/v1/jobs` укажите в Swagger поле `X-API-Key` со значением из команды запуска. Журнал доступен через `docker logs had-api`.
-5. После обработки скопируйте MP4 и JSONL на хост, затем остановите контейнер.
+После [проверки сервиса](#проверка-сервиса) скопируйте результаты и остановите контейнер. Журнал доступен через `docker logs had-api`.
 
 ```bash
 docker cp had-api:/app/var/outputs/. ./outputs
 docker stop had-api
 ```
 
-### Проверка сервиса
+## Dependencies
 
-1. Откройте `/health`. В ответе ожидается `"status": "ok"`, а в `runtime.device` — `cpu` или `cuda`. Модели инициализируются при первой задаче. [Проверка API](http://127.0.0.1:8000/health).
-2. В Swagger разверните `POST /api/v1/jobs` → **Try it out**, выберите `SFSORT/Sample.mp4` и нажмите **Execute**. Из ответа `202` скопируйте `job_id`. [Swagger UI](http://127.0.0.1:8000/docs).
-3. В `GET /api/v1/jobs/{job_id}` нажмите **Try it out**, вставьте ID и повторяйте **Execute** до состояния `completed` и прогресса `1.0`. Если задача перешла в `failed`, посмотрите поле `error` и журнал сервера.
-4. В `GET /api/v1/jobs/{job_id}/result` вставьте тот же ID и нажмите **Execute**. Скачайте MP4 по ссылке **Download file** и откройте его в плеере. На видео будут рамки, ID треков и подписи с определёнными атрибутами.
-5. Откройте `<job_id>.jsonl` рядом с MP4. При нативном запуске файлы лежат в `var/outputs/`, при запуске Docker скопируйте их в `outputs/` по инструкции выше. Каждая строка описывает кадр, а в `people` находятся рамки, ID треков и девять атрибутов.
-6. Нативный сервер останавливается по **Ctrl+C**. Для Docker используйте `docker stop had-api` после копирования результатов.
+[pyproject.toml](pyproject.toml) описывает зависимости, а `uv.lock` фиксирует версии. Профили `requirements/api-{cpu,gpu}.txt` предназначены для видео-API, `requirements/dev-{cpu,gpu}.txt` добавляют обучение, экспорт и проверки. В окружении разработки `python scripts/export_requirements.py --check` сверяет профили с lock-файлом.
 
-## Разработка, обучение и экспорт
+## Code quality tools
 
-Для запуска API используются `requirements/api-cpu.txt` и `requirements/api-gpu.txt`. Для обучения и проверок создайте отдельное окружение, активируйте его и установите `requirements/dev-cpu.txt` для CPU или `requirements/dev-gpu.txt` для NVIDIA. Эти профили добавляют зависимости для обучения, экспорта и проверок. CPU-профиль разработки используется в CI.
+[pre-commit](.pre-commit-config.yaml) запускает базовые хуки, Black, isort, Flake8 и Prettier. В PowerShell используйте Python из [окружения разработки](#окружение-разработки).
 
-### Обучение
+```powershell
+.\.venv-dev\Scripts\python.exe -m pre_commit install
+.\.venv-dev\Scripts\python.exe -m pre_commit run -a
+```
 
-В отдельном терминале запустить MLflow:
+## Train
+
+Активируйте окружение разработки и запустите MLflow в отдельном терминале.
 
 ```bash
+python -c "from pathlib import Path; Path('var').mkdir(exist_ok=True)"
 mlflow server --host 127.0.0.1 --port 8080 --workers 1 --backend-store-uri sqlite:///var/mlflow.db --default-artifact-root ./var/mlartifacts
 ```
 
-Скачать PETA для обучения:
+Для короткой проверки на CPU в другом терминале выполните `python scripts/check_project.py`. Скрипт проверяет обучение ResNet50, инференс, ONNX и упаковку MLflow.
+
+Для обучения ResNet50 с настройками по умолчанию нужен NVIDIA GPU.
 
 ```bash
 had download
+had train
 ```
 
-Для обучения Transformer дополнительно подготовить эмбеддинги:
+Для Transformer сначала подготовьте эмбеддинги.
 
 ```bash
 had original-download
 had original-extract
-```
-
-Два варианта обучения каждой исходной архитектуры:
-
-```bash
-python scripts/train_original.py --skip-extraction
-```
-
-Для воспроизведения опубликованных метрик нужны прежние веса автора.
-Скрипт принимает пути к ним через `--resnet-weights` и `--transformer-weights`.
-Без них обучение стартует с ImageNet-весов ResNet50 и случайной инициализации Transformer.
-
-По умолчанию выполняется до четырёх эпох на эксперимент. Меняются learning rate
-и взвешивание ошибки. Сохраняется лучший checkpoint по validation accuracy.
-Лучший Transformer дополнительно дообучается с меньшим learning rate.
-Тестовая часть оценивается после выбора лучшего варианта каждой архитектуры.
-Журналы и три графика каждого эксперимента сохраняются в `plots/original-*/`.
-
-Один запуск ResNet с настройками по умолчанию:
-
-```bash
-had train
-```
-
-Один запуск Transformer:
-
-```bash
 had train model=original_transformer training.batch_size=32
 ```
 
-[Lightning](https://lightning.ai/docs/pytorch/stable/) выполняет обучение и validation.
-Ошибка — сумма CrossEntropy по девяти атрибутам, оптимизатор AdamW.
-[Hydra](https://hydra.cc/docs/intro/) управляет данными, обработкой, моделью и обучением.
+`python scripts/train_original.py --skip-extraction` запускает сравнение вариантов обеих моделей и дообучение Transformer. Лучшие чекпойнты выбираются по validation accuracy, затем оцениваются на тестовой выборке. Для повторения опубликованного обучения передайте прежние веса через `--resnet-weights` и `--transformer-weights`. По умолчанию ResNet50 инициализируется весами ImageNet, Transformer — случайно. [Параметры экспериментов](docs/original-training.md#эксперименты).
 
-Данные и эмбеддинги версионируются через DVC. Обученные классификаторы сохраняются в models/.
+## Training framework
 
-### Экспорт и развёртывание
+PyTorch Lightning управляет обучением, валидацией, чекпойнтами и early stopping. Используются AdamW и сумма CrossEntropy по девяти атрибутам.
 
-Веса лучших моделей:
+## Data management
 
-- `models/original_resnet_peta.pt`;
-- `models/original_transformer_peta.pt` и `models/original-minicpm-visual`.
+DVC версионирует [датасет PETA](data/peta.dvc) и [эмбеддинги MiniCPM](data/peta_embeddings.dvc). Обучение и пакетный инференс загружают данные через DVC. При пустом локальном хранилище код скачивает PETA из открытого источника и готовит разметку.
 
-Экспорт ResNet в ONNX и сравнение с PyTorch для batch 1 и 2:
+## Hydra
 
-```bash
-had export
-```
+[Конфиги Hydra](configs/config.yaml) группируют параметры данных, препроцессинга, моделей, обучения, логирования, инференса и экспорта. Переопределения передаются через CLI, например `had train model=original_transformer training.batch_size=32`.
 
-Вход `[batch, 3, 224, 224]`, выход `[batch, 53]`.
-`had export model=original_transformer` экспортирует классификатор:
-вход `embeddings` формы `[batch, 1, 64, 3584]`. Перед ним нужны исходные MiniCPM-эмбеддинги.
+## Logging
 
-MLflow Serving принимает обычные кропы и включает извлечение признаков:
+MLflow пишет метрики, гиперпараметры и Git SHA. [Адрес сервера](configs/logging/mlflow.yaml) — `http://127.0.0.1:8080`. В `plots/` сохраняются журналы и графики loss, accuracy и macro F1. [Графики и результаты](docs/original-results.md#графики-и-полные-результаты).
 
-```bash
-had package model=original_transformer
-mlflow models serve -m var/serving-model --env-manager local --host 127.0.0.1 --port 5001
-python scripts/request_prediction.py person.jpg
-```
+## Production preparation
 
-По умолчанию сервер использует CPU. Для CUDA перед запуском сервера задайте
-`HAD_DEVICE=cuda`. Для повторной упаковки укажите новую папку
-через `production.mlflow_model`.
-Дополнительные команды `had tensorrt` и `had triton` требуют установленного NVIDIA ПО.
+Чекпойнты сохраняются в `models/`. ResNet50 использует `original_resnet_peta.pt`, Transformer — `original_transformer_peta.pt` и каталог `original-minicpm-visual`. Для готовых чекпойнтов используйте [загрузчик весов](#откуда-скачиваются-веса).
 
-При установленных TensorRT и Triton для ResNet:
+### Model production packaging
 
 ```bash
 had export
 had tensorrt production.max_batch_size=8
-had triton
-tritonserver --model-repository=var/triton-models
-python scripts/request_triton.py person.jpg
 ```
+
+`had export` сверяет логиты PyTorch и ONNX Runtime для батчей 1 и 2. Вход ResNet50 — изображения `[batch, 3, 224, 224]`, выход — `[batch, 53]`. Для `had export model=original_transformer` вход — готовые эмбеддинги MiniCPM `[batch, 1, 64, 3584]`. Команда `had tensorrt` собирает engine из ONNX через установленный NVIDIA `trtexec`.
+
+## Infer
 
 ### Предсказания на изображениях
 
-Предсказание ResNet на кропе и на первых десяти тестовых изображениях:
+Для `had infer` по умолчанию нужен чекпойнт `models/original_resnet_peta.pt`. Если обучение ещё не создало его, скачайте [готовые веса](#откуда-скачиваются-веса) командой `python scripts/download_release_weights.py`. Для весов короткой CPU-проверки добавьте `inference.checkpoint=models/smoke_attributes.pt`.
+
+Для примеров возьмите любой JPEG с кропом одного человека. Чтобы получить готовый кроп из PETA, выполните в окружении разработки:
 
 ```bash
-had infer inference.image=person.jpg
+had download
+python -c "from pathlib import Path; from shutil import copyfile; copyfile(next(Path('data/peta/PETA dataset').rglob('*.jpg')), 'var/person.jpg')"
+```
+
+Без пути к изображению `had infer` использует тестовую часть PETA.
+
+```bash
+had infer inference.image=var/person.jpg
 had infer inference.limit=10
 ```
 
-MiniCPM + Transformer:
+Для проверки на MiniCPM + Transformer:
 
 ```bash
-had infer model=original_transformer inference.device=cuda inference.image=person.jpg
+had infer model=original_transformer inference.device=cuda inference.image=var/person.jpg
 ```
 
-Результат — `var/predictions.jsonl`, девять атрибутов на английском.
-`inference.confidence_threshold` задаёт дополнительный порог для ответа `unknown`.
+Предсказания записываются в `var/predictions.jsonl`. Порог `inference.confidence_threshold` задаёт дополнительное условие для ответа `unknown`.
 
-Оценка на тесте:
+Оценка на тесте сохраняет accuracy, precision, recall, F1, support и матрицы ошибок.
 
 ```bash
 had evaluate inference.device=cuda inference.batch_size=8 inference.output=var/resnet-test.json
 had evaluate model=original_transformer inference.device=cuda inference.output=var/transformer-test.json
 ```
 
-Отчёт содержит accuracy, precision, recall, F1, support и confusion matrix каждого класса.
+### Inference server
+
+MLflow Serving принимает кропы и извлекает признаки. Упакуйте модель и запустите сервер.
+
+```bash
+had package model=original_transformer
+mlflow models serve -m var/serving-model --env-manager local --host 127.0.0.1 --port 5001
+```
+
+Проверьте запуск по адресу [`/ping`](http://127.0.0.1:5001/ping). Из другого терминала выполните `python scripts/request_prediction.py var/person.jpg`. Скрипт отправляет POST-запрос на `/invocations`. По умолчанию сервер работает на CPU. Для CUDA задайте `HAD_DEVICE=cuda` перед запуском. Путь пакета задаётся через `production.mlflow_model`.
+
+Для Triton экспортируйте ResNet50 в ONNX и подготовьте репозиторий моделей.
+
+```bash
+had export
+had triton
+```
+
+На Windows с Docker Desktop в режиме Linux-контейнеров запустите сервер из корня проекта в PowerShell.
+
+```powershell
+$modelRepo = (Resolve-Path .\var\triton-models).Path
+docker run --rm -p 127.0.0.1:8000:8000 --mount "type=bind,source=$modelRepo,target=/models,readonly" nvcr.io/nvidia/tritonserver:26.01-py3 tritonserver --model-repository=/models
+```
+
+В Linux с установленным `tritonserver` можно запустить сервер напрямую.
+
+```bash
+tritonserver --model-repository=var/triton-models
+```
+
+Этот пример использует ONNX Runtime на CPU. Когда модель `attributes` получит статус `READY`, из другого терминала выполните `python scripts/request_triton.py var/person.jpg`. Triton и видео-API по умолчанию используют порт 8000, поэтому запускайте их по очереди.
+
+### Проверка сервиса
+
+1. Откройте [`/health`](http://127.0.0.1:8000/health). Ожидается `"status": "ok"` и выбранное устройство в `runtime.device`.
+2. В [Swagger](http://127.0.0.1:8000/docs) отправьте `SFSORT/Sample.mp4` через `POST /api/v1/jobs` и скопируйте `job_id` из ответа `202`.
+3. В `GET /api/v1/jobs/{job_id}` дождитесь `completed`. При `failed` проверьте `error` и журнал сервера.
+4. Скачайте MP4 через `GET /api/v1/jobs/{job_id}/result`. JSONL лежит рядом с видео в `var/outputs/` или в `outputs/` после копирования из Docker.
+5. Остановите нативный сервер через **Ctrl+C** или контейнер через `docker stop had-api`.
