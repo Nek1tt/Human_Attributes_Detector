@@ -8,7 +8,7 @@ import click
 
 ROOT = Path(__file__).resolve().parents[1]
 PROFILES = {
-    "requirements.txt": (
+    "requirements/dev-gpu.txt": (
         "NVIDIA CUDA 12.8 development and training",
         "cu128",
         (
@@ -20,7 +20,7 @@ PROFILES = {
             "export",
         ),
     ),
-    "requirements-cpu.txt": (
+    "requirements/dev-cpu.txt": (
         "CPU development and ResNet training",
         "cpu",
         (

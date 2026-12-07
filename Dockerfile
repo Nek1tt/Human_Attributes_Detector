@@ -6,16 +6,19 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     HAD_DATA_DIR=/app/var \
     HAD_DEVICE=cpu
 
-RUN apt-get update \
-    && apt-get install -y --no-install-recommends ffmpeg libglib2.0-0 libgl1 \
+RUN sed -i 's|http://deb.debian.org|https://deb.debian.org|g' /etc/apt/sources.list.d/debian.sources \
+    && apt-get update \
+    && apt-get install -y --no-install-recommends ffmpeg fonts-dejavu-core libglib2.0-0 libgl1 \
     && rm -rf /var/lib/apt/lists/* \
-    && groupadd --system app \
-    && useradd --system --gid app --create-home app
+    && groupadd --gid 10001 app \
+    && useradd --uid 10001 --gid app --create-home app
 
 WORKDIR /app
 COPY pyproject.toml README.md ./
 COPY requirements ./requirements
 COPY src ./src
+COPY scripts/download_release_weights.py ./scripts/
+COPY docs/hf-weights.json ./docs/
 COPY SFSORT/SFSORT.py SFSORT/__init__.py SFSORT/LICENSE ./SFSORT/
 RUN python -m pip install --no-cache-dir -r requirements/api-cpu.txt
 

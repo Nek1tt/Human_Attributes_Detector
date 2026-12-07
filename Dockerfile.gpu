@@ -7,16 +7,20 @@ ENV DEBIAN_FRONTEND=noninteractive \
     HAD_DATA_DIR=/app/var \
     HAD_DEVICE=cuda
 
-RUN apt-get update \
-    && apt-get install -y --no-install-recommends python3 python3-pip python3-venv ffmpeg libglib2.0-0 libgl1 \
+RUN sed -i -e 's|http://archive.ubuntu.com|https://archive.ubuntu.com|g' \
+        -e 's|http://security.ubuntu.com|https://security.ubuntu.com|g' /etc/apt/sources.list.d/ubuntu.sources \
+    && apt-get update \
+    && apt-get install -y --no-install-recommends python3 python3-pip python3-venv ffmpeg fonts-dejavu-core libglib2.0-0 libgl1 \
     && rm -rf /var/lib/apt/lists/* \
-    && groupadd --system app \
-    && useradd --system --gid app --create-home app
+    && groupadd --gid 10001 app \
+    && useradd --uid 10001 --gid app --create-home app
 
 WORKDIR /app
 COPY pyproject.toml README.md ./
 COPY requirements ./requirements
 COPY src ./src
+COPY scripts/download_release_weights.py ./scripts/
+COPY docs/hf-weights.json ./docs/
 COPY SFSORT/SFSORT.py SFSORT/__init__.py SFSORT/LICENSE ./SFSORT/
 RUN python3 -m pip install --no-cache-dir --break-system-packages -r requirements/api-gpu.txt
 

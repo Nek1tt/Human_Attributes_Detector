@@ -29,8 +29,8 @@ jobs:
         with:
           python-version: "3.11.9"
 
-      - name: Install dependencies from requirements
-        run: python -m pip install -r requirements-cpu.txt
+      - name: Install CPU development dependencies
+        run: python -m pip install -r requirements/dev-cpu.txt
 
       - name: Check requirements against uv.lock
         run: python scripts/export_requirements.py --check
